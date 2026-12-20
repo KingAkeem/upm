@@ -20,9 +20,9 @@ go build -o upm ./cmd/main
 `inspect` reports registry-provided fields separately from UPM's inferred warnings. A warning is a review prompt, not verified evidence that a package is unsafe.
 
 ```bash
-upm inspect -n requests -r pypi
-upm inspect -n vue -r npm
-upm inspect -n example-package -r all
+./upm inspect -n requests -r pypi
+./upm inspect -n vue -r npm
+./upm inspect -n example-package -r all
 ```
 
 Verified metadata includes the latest version, license, maintainers or authors, release and update times, deprecated or yanked status when the registry exposes it, and package and repository URLs.
@@ -38,8 +38,8 @@ Always review the verified fields and linked upstream sources before making a de
 ## Fetch package metadata
 
 ```bash
-upm fetch -n vue -r npm
-upm fetch -n requests -r pypi
+./upm fetch -n vue -r npm
+./upm fetch -n requests -r pypi
 ```
 
 Omit `-r` to query both supported registries.
@@ -49,15 +49,15 @@ Omit `-r` to query both supported registries.
 Publishing is a dry run by default. The preview identifies the registry, account label, package, and credential source without executing a build or upload command.
 
 ```bash
-upm publish -n example-package -r npm
-upm publish -n example-package -r pypi --dry-run
+./upm publish -n example-package -r npm
+./upm publish -n example-package -r pypi --dry-run
 ```
 
 After reviewing the plan, add `--execute` to publish to exactly one registry:
 
 ```bash
-upm publish -n example-package -r npm --execute
-upm publish -n example-package -r pypi --execute
+./upm publish -n example-package -r npm --execute
+./upm publish -n example-package -r pypi --execute
 ```
 
 The package argument is used for the safety preview. Publishing commands run from the current package directory.
