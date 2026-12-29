@@ -16,8 +16,9 @@ import (
 var Type string = "pypi"
 
 type PypiRegistry struct {
-	URL    string
-	Client *http.Client
+	URL     string
+	Client  *http.Client
+	command func(name string, arg ...string) *exec.Cmd
 }
 
 func init() {
@@ -25,11 +26,15 @@ func init() {
 }
 
 func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
+	cmdFunc := p.command
+	if cmdFunc == nil {
+		cmdFunc = exec.Command
+	}
 	python := strings.TrimSpace(os.Getenv("UPM_PYTHON"))
 	if python == "" {
 		python = "python3"
 	}
-	buildCmd := exec.Command(python, "setup.py", "sdist", "bdist_wheel")
+	buildCmd := cmdFunc(python, "setup.py", "sdist", "bdist_wheel")
 	buildCmd.Stdout = os.Stdout
 	buildCmd.Stderr = os.Stderr
 	err := buildCmd.Start()
@@ -49,7 +54,7 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 	if len(distributions) == 0 {
 		return fmt.Errorf("no distributions found under dist/")
 	}
-	uploadCmd := exec.Command("twine", append([]string{"upload"}, distributions...)...)
+	uploadCmd := cmdFunc("twine", append([]string{"upload"}, distributions...)...)
 	uploadCmd.Stdout = os.Stdout
 	uploadCmd.Stderr = os.Stderr
 	err = uploadCmd.Start()
