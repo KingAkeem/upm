@@ -99,3 +99,7 @@ func (p *Package) Version() string {
 func (p *Package) Type() string {
 	return Type
 }
+
+func (p *Package) String() string {
+	return fmt.Sprintf("%s@%s", p.Name(), p.Version())
+}

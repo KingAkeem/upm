@@ -1,11 +1,16 @@
 package npm
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
+	"upm/pkg/registry"
 )
 
 func TestInspectMapsVerifiedMetadata(t *testing.T) {
@@ -49,6 +54,90 @@ func TestInspectMapsVerifiedMetadata(t *testing.T) {
 	}
 }
 
+func TestFetchMapsPackageMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/fixture-package" {
+			t.Fatalf("unexpected request path: %s", request.URL.Path)
+		}
+		response.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(response, `{
+			"name":"fixture-package",
+			"description":"A fixture npm package",
+			"author":"Jane Doe <jane@example.com>",
+			"license":{"type":"BSD-3-Clause"},
+			"maintainers":[{"name":"Jane Doe"},{"email":"ops@example.com"}],
+			"repository":"git://github.com/example/fixture-package.git",
+			"dist-tags":{"latest":"1.2.3"},
+			"versions":{"1.2.3":{"name":"fixture-package","version":"1.2.3","license":"MIT"}}
+		}`)
+	}))
+	defer server.Close()
+
+	reg := NewNpmRegistry(map[string]interface{}{"url": server.URL, "client": server.Client()})
+	pkg, err := reg.Fetch("fixture-package")
+	if err != nil {
+		t.Fatalf("Fetch returned unexpected error: %v", err)
+	}
+	if pkg.Type() != Type {
+		t.Errorf("Type() = %q, want %q", pkg.Type(), Type)
+	}
+	if pkg.Name() != "fixture-package" {
+		t.Errorf("Name() = %q, want %q", pkg.Name(), "fixture-package")
+	}
+	if pkg.Author() != "Jane Doe" {
+		t.Errorf("Author() = %q, want %q", pkg.Author(), "Jane Doe")
+	}
+	if pkg.Description() != "A fixture npm package" {
+		t.Errorf("Description() = %q, want %q", pkg.Description(), "A fixture npm package")
+	}
+	if pkg.License() != "BSD-3-Clause" {
+		t.Errorf("License() = %q, want %q", pkg.License(), "BSD-3-Clause")
+	}
+	if pkg.Version() != "1.2.3" {
+		t.Errorf("Version() = %q, want %q", pkg.Version(), "1.2.3")
+	}
+
+	npmPkg := pkg.(*Package)
+	if got := npmPkg.RepositoryURL(); got != "https://github.com/example/fixture-package" {
+		t.Errorf("RepositoryURL() = %q, want %q", got, "https://github.com/example/fixture-package")
+	}
+	if got := npmPkg.String(); got != "fixture-package@1.2.3" {
+		t.Errorf("String() = %q, want %q", got, "fixture-package@1.2.3")
+	}
+}
+
+func TestFetchFallbacksAndRepositoryNormalization(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		response.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(response, `{
+			"name":"fallback-pkg",
+			"maintainers":[{"name":"Maintainer One"},{"email":"two@example.com"}],
+			"repository":{"url":"git@github.com:example/fallback-pkg.git"},
+			"versions":{"0.5.0":{"name":"fallback-pkg","version":"0.5.0","license":"ISC"}}
+		}`)
+	}))
+	defer server.Close()
+
+	reg := NewNpmRegistry(map[string]interface{}{"url": server.URL, "client": server.Client()})
+	pkg, err := reg.Fetch("fallback-pkg")
+	if err != nil {
+		t.Fatalf("Fetch returned unexpected error: %v", err)
+	}
+	if pkg.Author() != "Maintainer One, two@example.com" {
+		t.Errorf("Author() = %q, want %q", pkg.Author(), "Maintainer One, two@example.com")
+	}
+	if pkg.License() != "ISC" {
+		t.Errorf("License() = %q, want %q", pkg.License(), "ISC")
+	}
+	if pkg.Version() != "0.5.0" {
+		t.Errorf("Version() = %q, want %q", pkg.Version(), "0.5.0")
+	}
+	npmPkg := pkg.(*Package)
+	if got := npmPkg.RepositoryURL(); got != "https://github.com/example/fallback-pkg" {
+		t.Errorf("RepositoryURL() = %q, want %q", got, "https://github.com/example/fallback-pkg")
+	}
+}
+
 func TestFetchReturnsContextualNotFound(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
@@ -58,4 +147,128 @@ func TestFetchReturnsContextualNotFound(t *testing.T) {
 	if err == nil || err.Error() != "package missing was not found in npm" {
 		t.Fatalf("unexpected error: %v", err)
 	}
+}
+
+func TestFetchErrorPaths(t *testing.T) {
+	reg := NewNpmRegistry(map[string]interface{}{"url": "http://127.0.0.1:0"})
+	if _, err := reg.Fetch("   "); err == nil || !strings.Contains(err.Error(), "name must be specified") {
+		t.Fatalf("expected empty name error, got %v", err)
+	}
+
+	serverErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer serverErr.Close()
+	regErr := NewNpmRegistry(map[string]interface{}{"url": serverErr.URL, "client": serverErr.Client()})
+	if _, err := regErr.Fetch("pkg"); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("expected 500 error, got %v", err)
+	}
+
+	badJSON := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "{invalid json")
+	}))
+	defer badJSON.Close()
+	regJSON := NewNpmRegistry(map[string]interface{}{"url": badJSON.URL, "client": badJSON.Client()})
+	if _, err := regJSON.Fetch("pkg"); err == nil {
+		t.Fatal("expected JSON decode error, got nil")
+	}
+}
+
+func TestPackageString(t *testing.T) {
+	cases := []struct {
+		name string
+		pkg  Package
+		want string
+	}{
+		{
+			name: "uses dist-tags latest",
+			pkg: Package{
+				PackageName: "demo",
+				DistTags: struct {
+					Latest string `json:"latest"`
+				}{Latest: "2.1.0"},
+				Versions: map[string]Version{"1.0.0": {Version: "1.0.0"}},
+			},
+			want: "demo@2.1.0",
+		},
+		{
+			name: "falls back to versions map",
+			pkg: Package{
+				PackageName: "demo",
+				Versions:    map[string]Version{"0.9.0": {Version: "0.9.0"}},
+			},
+			want: "demo@0.9.0",
+		},
+		{
+			name: "empty version",
+			pkg:  Package{PackageName: "demo"},
+			want: "demo@",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.pkg.String(); got != tc.want {
+				t.Errorf("String() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPublishSuccessAndFailure(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		var captured []string
+		reg := &NpmRegistry{
+			command: func(name string, arg ...string) *exec.Cmd {
+				captured = append([]string{name}, arg...)
+				return npmHelperCmd(t, "0")
+			},
+		}
+		if err := reg.Publish(registry.PublishOptions{Package: "demo"}); err != nil {
+			t.Fatalf("Publish returned unexpected error: %v", err)
+		}
+		if strings.Join(captured, " ") != "npm publish" {
+			t.Fatalf("command = %v, want [npm publish]", captured)
+		}
+	})
+
+	t.Run("non-zero exit", func(t *testing.T) {
+		reg := &NpmRegistry{
+			command: func(name string, arg ...string) *exec.Cmd {
+				return npmHelperCmd(t, "1")
+			},
+		}
+		err := reg.Publish(registry.PublishOptions{Package: "demo"})
+		if err == nil {
+			t.Fatal("expected error from failing publish command, got nil")
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("expected *exec.ExitError, got %T: %v", err, err)
+		}
+	})
+}
+
+func npmHelperCmd(t *testing.T, exitCode string) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=TestNpmPublishHelperProcess", "--")
+	cmd.Env = append(os.Environ(),
+		"GO_WANT_HELPER_PROCESS=1",
+		"HELPER_EXIT_CODE="+exitCode,
+	)
+	return cmd
+}
+
+func TestNpmPublishHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		return
+	}
+	if os.Getenv("HELPER_EXIT_CODE") != "0" {
+		os.Exit(1)
+	}
+	os.Exit(0)
 }

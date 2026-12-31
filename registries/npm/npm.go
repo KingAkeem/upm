@@ -15,8 +15,9 @@ import (
 var Type string = "npm"
 
 type NpmRegistry struct {
-	URL    string
-	Client *http.Client
+	URL     string
+	Client  *http.Client
+	command func(name string, arg ...string) *exec.Cmd
 }
 
 func init() {
@@ -88,7 +89,11 @@ func (n *NpmRegistry) Type() string {
 }
 
 func (n *NpmRegistry) Publish(options registry.PublishOptions) error {
-	publishCmd := exec.Command("npm", "publish")
+	cmdFunc := n.command
+	if cmdFunc == nil {
+		cmdFunc = exec.Command
+	}
+	publishCmd := cmdFunc("npm", "publish")
 	publishCmd.Stdout = os.Stdout
 	publishCmd.Stderr = os.Stderr
 	err := publishCmd.Start()
