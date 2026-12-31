@@ -142,10 +142,19 @@ func (p *Package) Version() string {
 	if p.DistTags.Latest != "" {
 		return p.DistTags.Latest
 	}
-	for version := range p.Versions {
-		return version
+	var best string
+	var bestParts []string
+	for key := range p.Versions {
+		parts := versionParts(key)
+		if parts == nil {
+			continue
+		}
+		// Break equal-precedence ties by key, not by map iteration order.
+		if order := compareVersions(parts, bestParts); order > 0 || (order == 0 && key > best) {
+			best, bestParts = key, parts
+		}
 	}
-	return ""
+	return best
 }
 
 func (p *Package) Latest() Version {
