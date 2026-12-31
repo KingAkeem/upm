@@ -214,7 +214,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 				if len(calls) == 1 {
 					createDist = "1"
 				}
-				return pypiHelperCmd("0", createDist)
+				return pypiHelperCmd(t, "0", createDist)
 			},
 		}
 
@@ -245,7 +245,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 				if len(calls) == 1 {
 					createDist = "1"
 				}
-				return pypiHelperCmd("0", createDist)
+				return pypiHelperCmd(t, "0", createDist)
 			},
 		}
 
@@ -263,7 +263,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 		reg := &PypiRegistry{
 			command: func(name string, arg ...string) *exec.Cmd {
 				calls++
-				return pypiHelperCmd("0", "0")
+				return pypiHelperCmd(t, "0", "0")
 			},
 		}
 
@@ -282,7 +282,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 		reg := &PypiRegistry{
 			command: func(name string, arg ...string) *exec.Cmd {
 				calls++
-				return pypiHelperCmd("1", "0")
+				return pypiHelperCmd(t, "1", "0")
 			},
 		}
 
@@ -303,9 +303,9 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 			command: func(name string, arg ...string) *exec.Cmd {
 				calls++
 				if calls == 1 {
-					return pypiHelperCmd("0", "1")
+					return pypiHelperCmd(t, "0", "1")
 				}
-				return pypiHelperCmd("1", "0")
+				return pypiHelperCmd(t, "1", "0")
 			},
 		}
 
@@ -320,8 +320,13 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 	})
 }
 
-func pypiHelperCmd(exitCode, createDist string) *exec.Cmd {
-	cmd := exec.Command(os.Args[0], "-test.run=TestPypiPublishHelperProcess", "--")
+func pypiHelperCmd(t *testing.T, exitCode, createDist string) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=TestPypiPublishHelperProcess", "--")
 	cmd.Env = append(os.Environ(),
 		"GO_WANT_HELPER_PROCESS=1",
 		"HELPER_EXIT_CODE="+exitCode,

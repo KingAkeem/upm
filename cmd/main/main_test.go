@@ -96,20 +96,19 @@ func TestExecuteRequiresOneExplicitRegistry(t *testing.T) {
 }
 
 func TestParseOptionsAndRegistries(t *testing.T) {
-	if _, err := parseOptions(nil, &bytes.Buffer{}); err == nil {
-		t.Fatal("expected missing action error")
-	}
-	if _, err := parseOptions([]string{"bogus", "-n", "pkg"}, &bytes.Buffer{}); err == nil {
-		t.Fatal("expected unsupported action error")
-	}
-	if _, err := parseOptions([]string{"fetch"}, &bytes.Buffer{}); err == nil {
-		t.Fatal("expected missing package name error")
-	}
-	if _, err := parseOptions([]string{"publish", "-n", "pkg"}, &bytes.Buffer{}); err == nil {
-		t.Fatal("expected missing registry error for publish")
-	}
-	if _, err := parseOptions([]string{"publish", "-n", "pkg", "-r", "npm", "--dry-run", "--execute"}, &bytes.Buffer{}); err == nil {
-		t.Fatal("expected conflicting flags error")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "action is required: fetch, inspect, or publish"},
+		{[]string{"bogus", "-n", "pkg"}, `unsupported action "bogus"`},
+		{[]string{"fetch"}, "package name is required; use -n or --name"},
+		{[]string{"publish", "-n", "pkg"}, "publish requires an explicit registry with -r or --registries"},
+		{[]string{"publish", "-n", "pkg", "-r", "npm", "--dry-run", "--execute"}, "--dry-run and --execute cannot be combined"},
+	} {
+		if _, err := parseOptions(tc.args, &bytes.Buffer{}); err == nil || err.Error() != tc.want {
+			t.Errorf("parseOptions(%q) error = %v, want %q", tc.args, err, tc.want)
+		}
 	}
 
 	got, err := parseRegistries("npm, npm, pypi")
@@ -119,8 +118,8 @@ func TestParseOptionsAndRegistries(t *testing.T) {
 	if strings.Join(got, ",") != "npm,pypi" {
 		t.Fatalf("parseRegistries = %v, want [npm pypi]", got)
 	}
-	if _, err := parseRegistries("crates"); err == nil {
-		t.Fatal("expected unsupported registry error")
+	if _, err := parseRegistries("crates"); err == nil || err.Error() != `unsupported registry "crates"` {
+		t.Fatalf("expected unsupported registry error for crates, got %v", err)
 	}
 }
 
@@ -161,8 +160,8 @@ func TestRunFetch(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("expected 1, got %d", code)
 		}
-		if !strings.Contains(stderr.String(), "was not found in") {
-			t.Fatalf("unexpected stderr: %s", stderr.String())
+		if want := "Error: missing was not found in " + regName + "\n"; stderr.String() != want {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 		}
 	})
 

@@ -221,7 +221,7 @@ func TestPublishSuccessAndFailure(t *testing.T) {
 		reg := &NpmRegistry{
 			command: func(name string, arg ...string) *exec.Cmd {
 				captured = append([]string{name}, arg...)
-				return npmHelperCmd("0")
+				return npmHelperCmd(t, "0")
 			},
 		}
 		if err := reg.Publish(registry.PublishOptions{Package: "demo"}); err != nil {
@@ -235,7 +235,7 @@ func TestPublishSuccessAndFailure(t *testing.T) {
 	t.Run("non-zero exit", func(t *testing.T) {
 		reg := &NpmRegistry{
 			command: func(name string, arg ...string) *exec.Cmd {
-				return npmHelperCmd("1")
+				return npmHelperCmd(t, "1")
 			},
 		}
 		err := reg.Publish(registry.PublishOptions{Package: "demo"})
@@ -249,8 +249,13 @@ func TestPublishSuccessAndFailure(t *testing.T) {
 	})
 }
 
-func npmHelperCmd(exitCode string) *exec.Cmd {
-	cmd := exec.Command(os.Args[0], "-test.run=TestNpmPublishHelperProcess", "--")
+func npmHelperCmd(t *testing.T, exitCode string) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=TestNpmPublishHelperProcess", "--")
 	cmd.Env = append(os.Environ(),
 		"GO_WANT_HELPER_PROCESS=1",
 		"HELPER_EXIT_CODE="+exitCode,
