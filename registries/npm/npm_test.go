@@ -215,17 +215,73 @@ func TestPackageString(t *testing.T) {
 	}
 }
 
+func TestPublishChecksPackageNameBeforeRunningNpm(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+		want string
+	}{
+		{"missing file", "", "package.json"},
+		{"invalid JSON", "{", "package.json"},
+		{"missing name", `{"version":"1.0.0"}`, "name"},
+		{"empty name", `{"name":""}`, "name"},
+		{"non-string", `{"name":42}`, "name"},
+		{"different scope", `{"name":"@other/demo"}`, "does not match"},
+		{"wrong case", `{"name":"@org/Demo"}`, "does not match"},
+		{"different field", `{"name":"wrong","Name":"@org/demo"}`, "does not match"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withPackageJSON(t, tc.json)
+			reg := &NpmRegistry{command: func(name string, arg ...string) *exec.Cmd {
+				t.Fatal("must not invoke npm for an unverified package")
+				return nil
+			}}
+			err := reg.Publish(registry.PublishOptions{Package: "@org/demo"})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func withPackageJSON(t *testing.T, contents string) {
+	t.Helper()
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(orig); err != nil {
+			t.Error(err)
+		}
+	})
+	if contents != "" {
+		if err := os.WriteFile("package.json", []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestPublishSuccessAndFailure(t *testing.T) {
+	withPackageJSON(t, `{"name":"@org/demo"}`)
 	t.Run("success", func(t *testing.T) {
 		var captured []string
+		var cmd *exec.Cmd
 		reg := &NpmRegistry{
 			command: func(name string, arg ...string) *exec.Cmd {
 				captured = append([]string{name}, arg...)
-				return npmHelperCmd(t, "0")
+				cmd = npmHelperCmd(t, "0")
+				return cmd
 			},
 		}
-		if err := reg.Publish(registry.PublishOptions{Package: "demo"}); err != nil {
+		if err := reg.Publish(registry.PublishOptions{Package: "@org/demo"}); err != nil {
 			t.Fatalf("Publish returned unexpected error: %v", err)
+		}
+		if cmd == nil || cmd.Stdin != os.Stdin {
+			t.Fatal("npm publish must inherit stdin")
 		}
 		if strings.Join(captured, " ") != "npm publish" {
 			t.Fatalf("command = %v, want [npm publish]", captured)
@@ -238,7 +294,7 @@ func TestPublishSuccessAndFailure(t *testing.T) {
 				return npmHelperCmd(t, "1")
 			},
 		}
-		err := reg.Publish(registry.PublishOptions{Package: "demo"})
+		err := reg.Publish(registry.PublishOptions{Package: "@org/demo"})
 		if err == nil {
 			t.Fatal("expected error from failing publish command, got nil")
 		}
