@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -89,19 +90,35 @@ func (n *NpmRegistry) Type() string {
 }
 
 func (n *NpmRegistry) Publish(options registry.PublishOptions) error {
+	data, err := os.ReadFile("package.json")
+	if err != nil {
+		return err
+	}
+	// Like npm, accept a single leading UTF-8 byte order mark.
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	// npm reads the exact "name" property. Decoding into a struct would
+	// also accept other spellings such as "Name".
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("read package.json: %w", err)
+	}
+	var name string
+	if err := json.Unmarshal(manifest["name"], &name); err != nil || strings.TrimSpace(name) == "" {
+		return fmt.Errorf("package.json must have a non-empty name")
+	}
+	if name != options.Package {
+		return fmt.Errorf("package.json name %q does not match requested package %q", name, options.Package)
+	}
+
 	cmdFunc := n.command
 	if cmdFunc == nil {
 		cmdFunc = exec.Command
 	}
 	publishCmd := cmdFunc("npm", "publish")
+	publishCmd.Stdin = os.Stdin
 	publishCmd.Stdout = os.Stdout
 	publishCmd.Stderr = os.Stderr
-	err := publishCmd.Start()
-	if err != nil {
-		return err
-	}
-	err = publishCmd.Wait()
-	if err != nil {
+	if err := publishCmd.Run(); err != nil {
 		return err
 	}
 	fmt.Printf("Success: NPM package successfully uploaded to %s.\n", Type)

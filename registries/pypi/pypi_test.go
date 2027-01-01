@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -201,137 +202,120 @@ func withTempDir(t *testing.T) string {
 	return dir
 }
 
-func TestPublishBuildsAndUploads(t *testing.T) {
-	t.Run("default python3 and uploads built artifact", func(t *testing.T) {
-		withTempDir(t)
-		t.Setenv("UPM_PYTHON", "")
-
-		var calls []string
-		reg := &PypiRegistry{
-			command: func(name string, arg ...string) *exec.Cmd {
-				calls = append(calls, strings.Join(append([]string{name}, arg...), " "))
-				createDist := "0"
-				if len(calls) == 1 {
-					createDist = "1"
-				}
-				return pypiHelperCmd(t, "0", createDist)
-			},
-		}
-
-		if err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"}); err != nil {
-			t.Fatalf("Publish returned unexpected error: %v", err)
-		}
-		if len(calls) != 2 {
-			t.Fatalf("expected 2 commands (build + upload), got %v", calls)
-		}
-		if calls[0] != "python3 setup.py sdist bdist_wheel" {
-			t.Errorf("build command = %q, want %q", calls[0], "python3 setup.py sdist bdist_wheel")
-		}
-		wantUpload := "twine upload " + filepath.Join("dist", "pkg-1.0.0.tar.gz")
-		if calls[1] != wantUpload {
-			t.Errorf("upload command = %q, want %q", calls[1], wantUpload)
-		}
-	})
-
-	t.Run("respects UPM_PYTHON override", func(t *testing.T) {
-		withTempDir(t)
-		t.Setenv("UPM_PYTHON", "custom-python")
-
-		var calls []string
-		reg := &PypiRegistry{
-			command: func(name string, arg ...string) *exec.Cmd {
-				calls = append(calls, strings.Join(append([]string{name}, arg...), " "))
-				createDist := "0"
-				if len(calls) == 1 {
-					createDist = "1"
-				}
-				return pypiHelperCmd(t, "0", createDist)
-			},
-		}
-
-		if err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"}); err != nil {
-			t.Fatalf("Publish returned unexpected error: %v", err)
-		}
-		if len(calls) == 0 || !strings.HasPrefix(calls[0], "custom-python setup.py sdist bdist_wheel") {
-			t.Fatalf("expected UPM_PYTHON to be used, got %v", calls)
-		}
-	})
-
-	t.Run("fails when dist directory is empty", func(t *testing.T) {
-		withTempDir(t)
-		calls := 0
-		reg := &PypiRegistry{
-			command: func(name string, arg ...string) *exec.Cmd {
-				calls++
-				return pypiHelperCmd(t, "0", "0")
-			},
-		}
-
-		err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"})
-		if err == nil || !strings.Contains(err.Error(), "no distributions found under dist/") {
-			t.Fatalf("expected missing dist error, got %v", err)
-		}
-		if calls != 1 {
-			t.Fatalf("expected upload not to run when dist is empty, got %d calls", calls)
-		}
-	})
-
-	t.Run("propagates build failure", func(t *testing.T) {
-		withTempDir(t)
-		calls := 0
-		reg := &PypiRegistry{
-			command: func(name string, arg ...string) *exec.Cmd {
-				calls++
-				return pypiHelperCmd(t, "1", "0")
-			},
-		}
-
-		err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"})
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Fatalf("expected *exec.ExitError, got %T: %v", err, err)
-		}
-		if calls != 1 {
-			t.Fatalf("expected only build command to run, got %d calls", calls)
-		}
-	})
-
-	t.Run("propagates upload failure", func(t *testing.T) {
-		withTempDir(t)
-		calls := 0
-		reg := &PypiRegistry{
-			command: func(name string, arg ...string) *exec.Cmd {
-				calls++
-				if calls == 1 {
-					return pypiHelperCmd(t, "0", "1")
-				}
-				return pypiHelperCmd(t, "1", "0")
-			},
-		}
-
-		err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"})
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Fatalf("expected *exec.ExitError, got %T: %v", err, err)
-		}
-		if calls != 2 {
-			t.Fatalf("expected build and upload commands to run, got %d calls", calls)
-		}
-	})
+func TestPublishRejectsInvalidProjectNameBeforeBuild(t *testing.T) {
+	reg := &PypiRegistry{command: func(name string, args ...string) *exec.Cmd {
+		t.Fatal("must not build with an invalid project name")
+		return nil
+	}}
+	if err := reg.Publish(registry.PublishOptions{Package: "bad/name"}); err == nil || !strings.Contains(err.Error(), "invalid PyPI package name") {
+		t.Fatalf("expected invalid project name error, got %v", err)
+	}
 }
 
-func pypiHelperCmd(t *testing.T, exitCode, createDist string) *exec.Cmd {
+func TestPublishBuildsAndUploads(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		python     string
+		sdistName  string
+		wheelName  string
+		failBuild  bool
+		failUpload bool
+		wantErr    string
+	}{
+		{name: "only fresh distributions", sdistName: "Demo.Pkg", wheelName: "demo_pkg"},
+		{name: "respects UPM_PYTHON", python: "custom-python", wheelName: "demo_pkg"},
+		{name: "empty build with stale dist", wantErr: "no distributions"},
+		{name: "wrong sdist", sdistName: "other", wheelName: "demo-pkg", wantErr: "does not match"},
+		{name: "wrong wheel", sdistName: "demo-pkg", wheelName: "other", wantErr: "does not match"},
+		{name: "invalid wheel metadata", sdistName: "demo-pkg", wheelName: "-bad", wantErr: "valid Name"},
+		{name: "build failure", failBuild: true, sdistName: "demo-pkg"},
+		{name: "upload failure", wheelName: "demo_pkg", failUpload: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTempDir(t)
+			t.Setenv("UPM_PYTHON", tc.python)
+			if err := os.Mkdir("dist", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const stale = "dist/demo_pkg-0.1.tar.gz"
+			if err := os.WriteFile(stale, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var dir string
+			var upload *exec.Cmd
+			reg := &PypiRegistry{command: func(name string, args ...string) *exec.Cmd {
+				if dir == "" {
+					python := tc.python
+					if python == "" {
+						python = "python3"
+					}
+					if name != python || len(args) != 7 {
+						t.Fatalf("unexpected build command: %s %q", name, args)
+					}
+					dir = args[3]
+					want := []string{"setup.py", "sdist", "--dist-dir", dir, "bdist_wheel", "--dist-dir", dir}
+					if !reflect.DeepEqual(args, want) {
+						t.Fatalf("build args = %q, want %q", args, want)
+					}
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+						t.Fatalf("expected a fresh build directory, got %v, %v", files, err)
+					}
+					build := pypiHelperCmd(t, tc.failBuild)
+					build.Env = append(build.Env, "HELPER_DIST="+dir, "HELPER_SDIST="+tc.sdistName, "HELPER_WHEEL="+tc.wheelName)
+					return build
+				}
+
+				if upload != nil || name != "twine" || tc.wantErr != "" || tc.failBuild {
+					t.Fatalf("unexpected upload: %s %q", name, args)
+				}
+				want := []string{"upload", filepath.Join(dir, "demo_pkg-1.0-py3-none-any.whl")}
+				if tc.sdistName != "" {
+					want = append(want, filepath.Join(dir, "demo_pkg-1.0.tar.gz"))
+				}
+				if !reflect.DeepEqual(args, want) {
+					t.Fatalf("upload args = %q, want %q", args, want)
+				}
+				upload = pypiHelperCmd(t, tc.failUpload)
+				upload.Env = append(upload.Env, "HELPER_DIST=")
+				return upload
+			}}
+
+			err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"})
+			var exitErr *exec.ExitError
+			switch {
+			case tc.failBuild || tc.failUpload:
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+					t.Fatalf("expected child exit status 1, got %v", err)
+				}
+			case tc.wantErr != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected %q, got %v", tc.wantErr, err)
+				}
+			case err != nil:
+				t.Fatal(err)
+			}
+			if !tc.failBuild && tc.wantErr == "" && (upload == nil || upload.Stdin != os.Stdin) {
+				t.Fatal("twine upload must run with inherited stdin")
+			}
+			if _, err := os.Stat(dir); dir == "" || !os.IsNotExist(err) {
+				t.Errorf("build directory %q was not cleaned up: %v", dir, err)
+			}
+			if data, err := os.ReadFile(stale); err != nil || string(data) != "old" {
+				t.Errorf("stale distribution changed: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func pypiHelperCmd(t *testing.T, fail bool) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "-test.run=TestPypiPublishHelperProcess", "--")
-	cmd.Env = append(os.Environ(),
-		"GO_WANT_HELPER_PROCESS=1",
-		"HELPER_EXIT_CODE="+exitCode,
-		"HELPER_CREATE_DIST="+createDist,
-	)
+	cmd := exec.Command(exe, "-test.run=^TestPypiPublishHelperProcess$", "--")
+	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1", fmt.Sprintf("HELPER_FAIL=%t", fail))
 	return cmd
 }
 
@@ -339,15 +323,17 @@ func TestPypiPublishHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
 		return
 	}
-	if os.Getenv("HELPER_CREATE_DIST") == "1" {
-		if err := os.MkdirAll("dist", 0o755); err != nil {
-			os.Exit(2)
+	if dir := os.Getenv("HELPER_DIST"); dir != "" {
+		if name := os.Getenv("HELPER_SDIST"); name != "" {
+			writeSdist(t, filepath.Join(dir, "demo_pkg-1.0.tar.gz"), name)
 		}
-		if err := os.WriteFile(filepath.Join("dist", "pkg-1.0.0.tar.gz"), []byte("fixture"), 0o644); err != nil {
-			os.Exit(2)
+		if name := os.Getenv("HELPER_WHEEL"); name != "" {
+			writeZip(t, filepath.Join(dir, "demo_pkg-1.0-py3-none-any.whl"), map[string]string{
+				"demo_pkg-1.0.dist-info/METADATA": "Metadata-Version: 2.1\r\nName: " + name + "\r\nVersion: 1.0\r\n\r\n",
+			})
 		}
 	}
-	if os.Getenv("HELPER_EXIT_CODE") != "0" {
+	if os.Getenv("HELPER_FAIL") == "true" {
 		os.Exit(1)
 	}
 	os.Exit(0)

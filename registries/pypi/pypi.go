@@ -26,6 +26,9 @@ func init() {
 }
 
 func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
+	if !validName.MatchString(options.Package) {
+		return fmt.Errorf("invalid PyPI package name %q", options.Package)
+	}
 	cmdFunc := p.command
 	if cmdFunc == nil {
 		cmdFunc = exec.Command
@@ -34,38 +37,55 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 	if python == "" {
 		python = "python3"
 	}
-	buildCmd := cmdFunc(python, "setup.py", "sdist", "bdist_wheel")
-	buildCmd.Stdout = os.Stdout
-	buildCmd.Stderr = os.Stderr
-	err := buildCmd.Start()
+
+	// Both setuptools commands have their own output option. Never read or
+	// clear the user's dist/ directory, even when this build produces nothing.
+	dir, err := os.MkdirTemp("", "upm-dist-")
 	if err != nil {
 		return err
 	}
-	err = buildCmd.Wait()
-	if err != nil {
+	defer os.RemoveAll(dir)
+
+	buildCmd := cmdFunc(python, "setup.py", "sdist", "--dist-dir", dir, "bdist_wheel", "--dist-dir", dir)
+	buildCmd.Stdout = os.Stdout
+	buildCmd.Stderr = os.Stderr
+	if err := buildCmd.Run(); err != nil {
 		return err
 	}
 	fmt.Println("Success: Python package successfully built.")
 
-	distributions, err := filepath.Glob("dist/*")
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
-	if len(distributions) == 0 {
-		return fmt.Errorf("no distributions found under dist/")
+	if len(files) == 0 {
+		return fmt.Errorf("no distributions found in the current build")
 	}
+	want := normalizedName(options.Package)
+	distributions := make([]string, 0, len(files))
+	for _, file := range files {
+		if !file.Type().IsRegular() {
+			return fmt.Errorf("expected a distribution file: %s", file.Name())
+		}
+		path := filepath.Join(dir, file.Name())
+		name, err := distributionName(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", file.Name(), err)
+		}
+		if normalizedName(name) != want {
+			return fmt.Errorf("%s: name %q does not match requested package %q", file.Name(), name, options.Package)
+		}
+		distributions = append(distributions, path)
+	}
+
 	uploadCmd := cmdFunc("twine", append([]string{"upload"}, distributions...)...)
+	uploadCmd.Stdin = os.Stdin
 	uploadCmd.Stdout = os.Stdout
 	uploadCmd.Stderr = os.Stderr
-	err = uploadCmd.Start()
-	if err != nil {
+	if err := uploadCmd.Run(); err != nil {
 		return err
 	}
-	err = uploadCmd.Wait()
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Success: Python package successfuly uploaded to %s.\n", Type)
+	fmt.Printf("Success: Python package successfully uploaded to %s.\n", Type)
 	return nil
 }
 
