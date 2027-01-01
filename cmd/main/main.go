@@ -28,6 +28,7 @@ type commandOptions struct {
 	account     string
 	dryRun      bool
 	execute     bool
+	verbose     bool
 }
 
 func main() {
@@ -41,13 +42,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	debugf := func(format string, args ...any) {
+		if options.verbose {
+			fmt.Fprintf(stderr, "debug: "+format+"\n", args...)
+		}
+	}
+
 	exitCode := 0
 	for _, registryType := range options.registries {
+		debugf("creating %s registry", registryType)
 		value, err := registry.Create(registryType, nil)
 		if err != nil {
 			fmt.Fprintf(stderr, "Error: unable to create %s registry: %v\n", registryType, err)
 			exitCode = 1
 			continue
+		}
+		debugf("%s: registry ready", registryType)
+		if options.action == publishAction && !options.execute {
+			debugf("%s: dry run for %q, no commands executed", registryType, options.packageName)
+		} else {
+			debugf("%s: %s %q", registryType, options.action, options.packageName)
 		}
 		switch options.action {
 		case fetchAction:
@@ -78,8 +92,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}); publishErr != nil {
 				fmt.Fprintf(stderr, "Error: unable to publish %s to %s: %v\n", options.packageName, registryType, publishErr)
 				exitCode = 1
+				continue
 			}
 		}
+		debugf("%s: %s succeeded", registryType, options.action)
 	}
 	return exitCode
 }
@@ -97,6 +113,8 @@ func parseOptions(args []string, stderr io.Writer) (commandOptions, error) {
 
 	flags := flag.NewFlagSet(options.action, flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	flags.BoolVar(&options.verbose, "v", false, "write registry progress to stderr")
+	flags.BoolVar(&options.verbose, "verbose", false, "write registry progress to stderr")
 	var registriesArg string
 	flags.StringVar(&options.packageName, "n", "", "package name")
 	flags.StringVar(&options.packageName, "name", "", "package name")
