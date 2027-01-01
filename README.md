@@ -60,7 +60,7 @@ After reviewing the plan, add `--execute` to publish to exactly one registry:
 ./upm publish -n example-package -r pypi --execute
 ```
 
-Run `--execute` from the package directory. npm requires the exact `name` from `package.json`, including the scope. For PyPI, UPM builds into a fresh temporary directory and checks the `Name` in each wheel or source distribution (`.tar.gz` or `.zip`) before invoking Twine. PyPI names are case-insensitive and runs of `-`, `_` and `.` are equivalent. If any name is missing or mismatched, nothing is uploaded. Existing files in `dist/` are neither uploaded nor removed.
+Run `--execute` from the package directory. npm requires the exact `name` from `package.json`, including the scope. For PyPI, UPM builds into a fresh temporary directory and checks the `Name` in each wheel or source distribution (`.tar.gz` or `.zip`) before invoking Twine. PyPI names are case-insensitive and runs of `-`, `_` and `.` are equivalent. If any name is missing or mismatched, nothing is uploaded. The build also runs in that temporary directory, so leftovers in `build/` do not end up in the wheel. Existing files in `build/` and `dist/` are neither uploaded nor removed. Interrupting the command (Ctrl-C) removes the temporary directory and exits with an error.
 
 npm and Twine inherit standard input so they can prompt for authentication. A dry run still needs no local package files.
 

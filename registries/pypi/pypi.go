@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"upm/pkg/registry"
 )
@@ -38,18 +40,39 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 		python = "python3"
 	}
 
-	// Both setuptools commands have their own output option. Never read or
-	// clear the user's dist/ directory, even when this build produces nothing.
-	dir, err := os.MkdirTemp("", "upm-dist-")
+	// Catch interrupts before creating anything, so that Ctrl-C returns through
+	// the deferred cleanup instead of killing UPM.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(interrupts)
+
+	root, err := os.MkdirTemp("", "upm-dist-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer os.RemoveAll(root)
+	// Both setuptools commands have their own output option. Never read or
+	// clear the user's dist/ directory, even when this build produces nothing.
+	dir := filepath.Join(root, "dist")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
 
-	buildCmd := cmdFunc(python, "setup.py", "sdist", "--dist-dir", dir, "bdist_wheel", "--dist-dir", dir)
+	// Setuptools reuses build/, which can still hold deleted modules, and would
+	// put them in the wheel. Build elsewhere and leave the user's build/ alone.
+	// Every path is set so that setup.cfg cannot point back into the project.
+	work := filepath.Join(root, "build")
+	lib := filepath.Join(work, "lib")
+	buildCmd := cmdFunc(python, "setup.py",
+		"sdist", "--dist-dir", dir,
+		"build", "--build-base", work,
+		"--build-lib", lib, "--build-purelib", lib, "--build-platlib", lib,
+		"--build-temp", filepath.Join(work, "temp"),
+		"--build-scripts", filepath.Join(work, "scripts"),
+		"bdist_wheel", "--bdist-dir", filepath.Join(work, "bdist"), "--dist-dir", dir)
 	buildCmd.Stdout = os.Stdout
 	buildCmd.Stderr = os.Stderr
-	if err := buildCmd.Run(); err != nil {
+	if err := runInterruptible(buildCmd, interrupts); err != nil {
 		return err
 	}
 	fmt.Println("Success: Python package successfully built.")
@@ -82,7 +105,7 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 	uploadCmd.Stdin = os.Stdin
 	uploadCmd.Stdout = os.Stdout
 	uploadCmd.Stderr = os.Stderr
-	if err := uploadCmd.Run(); err != nil {
+	if err := runInterruptible(uploadCmd, interrupts); err != nil {
 		return err
 	}
 	fmt.Printf("Success: Python package successfully uploaded to %s.\n", Type)
