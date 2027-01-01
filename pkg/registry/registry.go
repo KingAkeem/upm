@@ -17,6 +17,13 @@ type PublishOptions struct {
 	Account string
 	// Check builds and validates the package without uploading it.
 	Check bool
+
+	// The remaining fields apply to release publishing.
+	Tag        string
+	Assets     []string // file paths or glob patterns
+	NoAssets   bool
+	NotesFile  string // empty means generated notes
+	Prerelease bool
 }
 
 type RegistryFactory func(settings map[string]interface{}) Registry

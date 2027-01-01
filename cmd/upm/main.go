@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/KingAkeem/upm/pkg/registry"
+	"github.com/KingAkeem/upm/registries/github"
 	"github.com/KingAkeem/upm/registries/npm"
 	"github.com/KingAkeem/upm/registries/pypi"
 )
@@ -31,6 +32,21 @@ type commandOptions struct {
 	execute     bool
 	check       bool
 	verbose     bool
+	tag         string
+	assets      stringList
+	noAssets    bool
+	notesFile   string
+	prerelease  bool
+}
+
+// stringList collects a flag that may be repeated.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ",") }
+
+func (l *stringList) Set(value string) error {
+	*l = append(*l, value)
+	return nil
 }
 
 func main() {
@@ -91,6 +107,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			case options.check:
 				mode = "check (build and validate, no upload)"
 			}
+			if registryType == github.Type {
+				plan.Tag, plan.Assets, plan.Prerelease = options.tag, options.assets, options.prerelease
+			}
 			printPublishPlan(stdout, plan, mode)
 			if !options.execute && !options.check {
 				continue
@@ -99,6 +118,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 				Package: options.packageName,
 				Account: plan.Account,
 				Check:   options.check,
+
+				Tag:        options.tag,
+				Assets:     options.assets,
+				NoAssets:   options.noAssets,
+				NotesFile:  options.notesFile,
+				Prerelease: options.prerelease,
 			}); publishErr != nil {
 				fmt.Fprintf(stderr, "Error: unable to %s %s for %s: %v\n", publishVerb(options.check), options.packageName, registryType, publishErr)
 				exitCode = 1
@@ -128,12 +153,17 @@ func parseOptions(args []string, stderr io.Writer) (commandOptions, error) {
 	var registriesArg string
 	flags.StringVar(&options.packageName, "n", "", "package name")
 	flags.StringVar(&options.packageName, "name", "", "package name")
-	flags.StringVar(&registriesArg, "r", "", "registry list (npm,pypi,all)")
-	flags.StringVar(&registriesArg, "registries", "", "registry list (npm,pypi,all)")
+	flags.StringVar(&registriesArg, "r", "", "registry list (npm,pypi,all), or github to publish a release")
+	flags.StringVar(&registriesArg, "registries", "", "registry list (npm,pypi,all), or github to publish a release")
 	flags.StringVar(&options.account, "account", "", "non-secret account label for publish preview")
 	flags.BoolVar(&options.dryRun, "dry-run", false, "preview publishing without running registry commands")
 	flags.BoolVar(&options.execute, "execute", false, "perform publishing after previewing the target")
 	flags.BoolVar(&options.check, "check", false, "build and validate without publishing")
+	flags.StringVar(&options.tag, "tag", "", "github: existing pushed tag to release")
+	flags.Var(&options.assets, "asset", "github: file or quoted glob to upload (repeatable)")
+	flags.BoolVar(&options.noAssets, "no-assets", false, "github: release without uploading files")
+	flags.StringVar(&options.notesFile, "notes-file", "", "github: release notes file (default: generated notes)")
+	flags.BoolVar(&options.prerelease, "prerelease", false, "github: mark the release as a prerelease")
 	if err := flags.Parse(args[1:]); err != nil {
 		return commandOptions{}, err
 	}
@@ -156,9 +186,27 @@ func parseOptions(args []string, stderr io.Writer) (commandOptions, error) {
 	if options.action == publishAction && strings.TrimSpace(registriesArg) == "" {
 		return commandOptions{}, errors.New("publish requires an explicit registry with -r or --registries")
 	}
-	registries, err := parseRegistries(registriesArg)
-	if err != nil {
-		return commandOptions{}, err
+	var registries []string
+	if strings.EqualFold(strings.TrimSpace(registriesArg), github.Type) {
+		// github is never part of "all": it takes owner/name, not a package name.
+		if options.action != publishAction {
+			return commandOptions{}, errors.New("github only supports publish")
+		}
+		if options.tag == "" {
+			return commandOptions{}, errors.New("github publish requires --tag")
+		}
+		if (len(options.assets) == 0) != options.noAssets {
+			return commandOptions{}, errors.New("github publish requires either --asset or --no-assets")
+		}
+		registries = []string{github.Type}
+	} else {
+		if options.tag != "" || len(options.assets) > 0 || options.noAssets || options.notesFile != "" || options.prerelease {
+			return commandOptions{}, errors.New("--tag, --asset, --no-assets, --notes-file and --prerelease require -r github")
+		}
+		var err error
+		if registries, err = parseRegistries(registriesArg); err != nil {
+			return commandOptions{}, err
+		}
 	}
 	if options.action == publishAction && (options.execute || options.check) && len(registries) != 1 {
 		return commandOptions{}, errors.New("--execute and --check work on exactly one registry at a time")
@@ -249,6 +297,8 @@ func publishPlan(registryType, packageName, account string) registry.PublishPlan
 		if account == "" {
 			account = strings.TrimSpace(os.Getenv("TWINE_USERNAME"))
 		}
+	case github.Type:
+		credentialSource = "gh sign-in or GH_TOKEN (run gh auth login)"
 	}
 	if account == "" {
 		account = "(configured credential identity)"
@@ -267,6 +317,15 @@ func printPublishPlan(out io.Writer, plan registry.PublishPlan, mode string) {
 	fmt.Fprintf(out, "  Registry: %s\n", plan.Registry)
 	fmt.Fprintf(out, "  Account: %s\n", plan.Account)
 	fmt.Fprintf(out, "  Package: %s\n", plan.Package)
+	if plan.Tag != "" {
+		fmt.Fprintf(out, "  Tag: %s\n", plan.Tag)
+		assets := "none"
+		if len(plan.Assets) > 0 {
+			assets = strings.Join(plan.Assets, ", ")
+		}
+		fmt.Fprintf(out, "  Assets: %s\n", assets)
+		fmt.Fprintf(out, "  Prerelease: %t\n", plan.Prerelease)
+	}
 	fmt.Fprintf(out, "  Credentials: %s\n\n", plan.CredentialSource)
 }
 

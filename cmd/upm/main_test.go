@@ -334,3 +334,32 @@ func TestRunPublishExecute(t *testing.T) {
 		}
 	})
 }
+
+func TestGithubOptions(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"publish", "-n", "owner/demo", "-r", "github", "--tag", "v1.0.0", "--asset", "dist/*", "--asset", "notes.txt"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected success, got %d: %s", code, stderr.String())
+	}
+	for _, want := range []string{"dry-run", "Registry: github", "Tag: v1.0.0", "Assets: dist/*, notes.txt", "gh auth login"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("expected %q in output:\n%s", want, stdout.String())
+		}
+	}
+	for _, args := range [][]string{
+		{"publish", "-n", "o/r", "-r", "github", "--asset", "a"},
+		{"publish", "-n", "o/r", "-r", "github", "--tag", "v1"},
+		{"publish", "-n", "o/r", "-r", "github", "--tag", "v1", "--asset", "a", "--no-assets"},
+		{"publish", "-n", "o/r", "-r", "npm,github", "--tag", "v1", "--no-assets"},
+		{"publish", "-n", "demo", "-r", "npm", "--tag", "v1"},
+		{"fetch", "-n", "o/r", "-r", "github"},
+	} {
+		if _, err := parseOptions(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("parseOptions(%q) succeeded, want error", args)
+		}
+	}
+	all, err := parseRegistries("all")
+	if err != nil || strings.Contains(strings.Join(all, ","), "github") {
+		t.Fatalf("all = %v, err = %v", all, err)
+	}
+}
