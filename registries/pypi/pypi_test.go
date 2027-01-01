@@ -250,11 +250,18 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 					if python == "" {
 						python = "python3"
 					}
-					if name != python || len(args) != 7 {
+					if name != python || len(args) != 22 {
 						t.Fatalf("unexpected build command: %s %q", name, args)
 					}
 					dir = args[3]
-					want := []string{"setup.py", "sdist", "--dist-dir", dir, "bdist_wheel", "--dist-dir", dir}
+					work := filepath.Join(filepath.Dir(dir), "build")
+					lib := filepath.Join(work, "lib")
+					want := []string{"setup.py", "sdist", "--dist-dir", dir,
+						"build", "--build-base", work,
+						"--build-lib", lib, "--build-purelib", lib, "--build-platlib", lib,
+						"--build-temp", filepath.Join(work, "temp"),
+						"--build-scripts", filepath.Join(work, "scripts"),
+						"bdist_wheel", "--bdist-dir", filepath.Join(work, "bdist"), "--dist-dir", dir}
 					if !reflect.DeepEqual(args, want) {
 						t.Fatalf("build args = %q, want %q", args, want)
 					}
@@ -298,7 +305,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 			if !tc.failBuild && tc.wantErr == "" && (upload == nil || upload.Stdin != os.Stdin) {
 				t.Fatal("twine upload must run with inherited stdin")
 			}
-			if _, err := os.Stat(dir); dir == "" || !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Dir(dir)); dir == "" || !os.IsNotExist(err) {
 				t.Errorf("build directory %q was not cleaned up: %v", dir, err)
 			}
 			if data, err := os.ReadFile(stale); err != nil || string(data) != "old" {
@@ -332,6 +339,9 @@ func TestPypiPublishHelperProcess(t *testing.T) {
 				"demo_pkg-1.0.dist-info/METADATA": "Metadata-Version: 2.1\r\nName: " + name + "\r\nVersion: 1.0\r\n\r\n",
 			})
 		}
+	}
+	if marker := os.Getenv("HELPER_BLOCK"); marker != "" {
+		blockUntilSignalled(t, marker)
 	}
 	if os.Getenv("HELPER_FAIL") == "true" {
 		os.Exit(1)
