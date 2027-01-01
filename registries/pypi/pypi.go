@@ -2,6 +2,7 @@ package pypi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -39,6 +40,14 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 	if python == "" {
 		python = "python3"
 	}
+	// The build runs in another directory, so pin down a relative path.
+	if filepath.Base(python) != python {
+		path, err := filepath.Abs(python)
+		if err != nil {
+			return err
+		}
+		python = path
+	}
 
 	// Catch interrupts before creating anything, so that Ctrl-C returns through
 	// the deferred cleanup instead of killing UPM.
@@ -51,28 +60,36 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 		return err
 	}
 	defer os.RemoveAll(root)
-	// Both setuptools commands have their own output option. Never read or
-	// clear the user's dist/ directory, even when this build produces nothing.
+	// A fresh output directory: never read or clear the user's dist/.
 	dir := filepath.Join(root, "dist")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
+	project, err := os.Getwd()
+	if err != nil {
+		return err
+	}
 
-	// Setuptools reuses build/, which can still hold deleted modules, and would
-	// put them in the wheel. Build elsewhere and leave the user's build/ alone.
-	// Every path is set so that setup.cfg cannot point back into the project.
-	work := filepath.Join(root, "build")
-	lib := filepath.Join(work, "lib")
-	buildCmd := cmdFunc(python, "setup.py",
-		"sdist", "--dist-dir", dir,
-		"build", "--build-base", work,
-		"--build-lib", lib, "--build-purelib", lib, "--build-platlib", lib,
-		"--build-temp", filepath.Join(work, "temp"),
-		"--build-scripts", filepath.Join(work, "scripts"),
-		"bdist_wheel", "--bdist-dir", filepath.Join(work, "bdist"), "--dist-dir", dir)
+	// build handles pyproject.toml and setup.py projects with any backend. It
+	// builds the sdist first and the wheel from that, so leftovers in the
+	// project's build/ directory do not end up in the wheel.
+	buildCmd := cmdFunc(python, "-m", "build", "--outdir", dir, project)
+	// Run outside the project so that a local build.py or build/ package cannot
+	// stand in for the build module.
+	buildCmd.Dir = root
+	// Keep the isolated build environment inside root, so that it is removed
+	// even if the build is interrupted.
+	if buildCmd.Env == nil {
+		buildCmd.Env = os.Environ()
+	}
+	buildCmd.Env = append(buildCmd.Env, "TMPDIR="+root)
 	buildCmd.Stdout = os.Stdout
 	buildCmd.Stderr = os.Stderr
 	if err := runInterruptible(buildCmd, interrupts); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return fmt.Errorf("build failed (the build package is required: %s -m pip install build): %w", python, err)
+		}
 		return err
 	}
 	fmt.Println("Success: Python package successfully built.")

@@ -12,19 +12,15 @@ import (
 // Runs the real build, with Twine replaced, against a project whose build/
 // still holds a module that has since been deleted.
 func TestPublishWheelExcludesStaleBuildFiles(t *testing.T) {
-	probe := `import setuptools
-setuptools.setup
-try:
-    import setuptools.command.bdist_wheel
-except ImportError:
-    import wheel.bdist_wheel`
-	if out, err := exec.Command("python3", "-c", probe).CombinedOutput(); err != nil {
-		t.Skipf("python3 with setuptools and wheel support is required: %v\n%s", err, out)
+	// The isolated build downloads the backend, so this also needs PyPI access.
+	if out, err := exec.Command("python3", "-c", "import build.__main__").CombinedOutput(); err != nil {
+		t.Skipf("python3 with the build package is required: %v\n%s", err, out)
 	}
 
-	for _, tc := range []struct{ name, config string }{
+	for _, tc := range []struct{ name, config, pyproject string }{
 		{name: "default build directory"},
 		{name: "build directory set in setup.cfg", config: "[build]\nbuild_lib = build/lib\n[bdist_wheel]\nbdist_dir = build/bdist\n"},
+		{name: "pyproject.toml with hatchling", pyproject: "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n[project]\nname = \"demo\"\nversion = \"1.0\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withTempDir(t)
@@ -44,6 +40,20 @@ except ImportError:
 				if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 					t.Fatal(err)
 				}
+			}
+
+			// Replace the setup.py project with a pyproject.toml one.
+			if tc.pyproject != "" {
+				if err := os.Remove("setup.py"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile("pyproject.toml", []byte(tc.pyproject), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A local build.py must not replace the build module.
+			if err := os.WriteFile("build.py", []byte("raise SystemExit(3)\n"), 0o600); err != nil {
+				t.Fatal(err)
 			}
 
 			var contents map[string]bool
