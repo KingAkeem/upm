@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -93,6 +94,8 @@ func (n *NpmRegistry) Publish(options registry.PublishOptions) error {
 	if err != nil {
 		return err
 	}
+	// Like npm, accept a single leading UTF-8 byte order mark.
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	// npm reads the exact "name" property. Decoding into a struct would
 	// also accept other spellings such as "Name".
 	var manifest map[string]json.RawMessage

@@ -227,6 +227,7 @@ func TestPublishChecksPackageNameBeforeRunningNpm(t *testing.T) {
 		{"empty name", `{"name":""}`, "name"},
 		{"non-string", `{"name":42}`, "name"},
 		{"different scope", `{"name":"@other/demo"}`, "does not match"},
+		{"different scope with BOM", "\ufeff" + `{"name":"@other/demo"}`, "does not match"},
 		{"wrong case", `{"name":"@org/Demo"}`, "does not match"},
 		{"different field", `{"name":"wrong","Name":"@org/demo"}`, "does not match"},
 	} {
@@ -262,6 +263,21 @@ func withPackageJSON(t *testing.T, contents string) {
 		if err := os.WriteFile("package.json", []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPublishWithUTF8BOM(t *testing.T) {
+	withPackageJSON(t, "\ufeff"+`{"name":"@org/demo"}`)
+	var called bool
+	reg := &NpmRegistry{command: func(name string, arg ...string) *exec.Cmd {
+		called = true
+		return npmHelperCmd(t, "0")
+	}}
+	if err := reg.Publish(registry.PublishOptions{Package: "@org/demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("expected npm to run for a matching package with a BOM")
 	}
 }
 
