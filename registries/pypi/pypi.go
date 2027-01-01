@@ -118,6 +118,15 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 		distributions = append(distributions, path)
 	}
 
+	// Catch metadata that the index would reject, such as a README that does
+	// not render, before anything is uploaded.
+	checkCmd := cmdFunc("twine", append([]string{"check"}, distributions...)...)
+	checkCmd.Stdout = os.Stdout
+	checkCmd.Stderr = os.Stderr
+	if err := runInterruptible(checkCmd, interrupts); err != nil {
+		return fmt.Errorf("twine check: %w", err)
+	}
+
 	uploadCmd := cmdFunc("twine", append([]string{"upload"}, distributions...)...)
 	uploadCmd.Stdin = os.Stdin
 	uploadCmd.Stdout = os.Stdout

@@ -48,6 +48,7 @@ func TestPublishInterrupted(t *testing.T) {
 		onSignal string
 	}{
 		{name: "Ctrl-C during build", stage: "build", signal: syscall.SIGINT, group: true},
+		{name: "Ctrl-C during twine check", stage: "check", signal: syscall.SIGINT, group: true},
 		{name: "Ctrl-C at Twine prompt", stage: "upload", signal: syscall.SIGINT, group: true},
 		{name: "child exits successfully", stage: "build", signal: syscall.SIGINT, group: true, onSignal: "exit-zero"},
 		{name: "signal only to UPM", stage: "upload", signal: syscall.SIGINT},
@@ -125,6 +126,9 @@ func TestPublishInterruptedHelperProcess(t *testing.T) {
 	reg := &PypiRegistry{command: func(name string, args ...string) *exec.Cmd {
 		child := pypiHelperCmd(t, false)
 		current := "upload"
+		if name == "twine" && args[0] == "check" {
+			current = "check"
+		}
 		if name != "twine" {
 			current = "build"
 			builds++

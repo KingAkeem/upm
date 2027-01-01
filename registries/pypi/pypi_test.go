@@ -219,6 +219,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 		sdistName  string
 		wheelName  string
 		failBuild  bool
+		failCheck  bool
 		failUpload bool
 		wantErr    string
 	}{
@@ -229,6 +230,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 		{name: "wrong wheel", sdistName: "demo-pkg", wheelName: "other", wantErr: "does not match"},
 		{name: "invalid wheel metadata", sdistName: "demo-pkg", wheelName: "-bad", wantErr: "valid Name"},
 		{name: "build failure", failBuild: true, sdistName: "demo-pkg"},
+		{name: "check failure", wheelName: "demo_pkg", failCheck: true},
 		{name: "upload failure", wheelName: "demo_pkg", failUpload: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,6 +246,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 
 			var dir string
 			var upload *exec.Cmd
+			checked := false
 			reg := &PypiRegistry{command: func(name string, args ...string) *exec.Cmd {
 				if dir == "" {
 					python := tc.python
@@ -273,12 +276,25 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 				if upload != nil || name != "twine" || tc.wantErr != "" || tc.failBuild {
 					t.Fatalf("unexpected upload: %s %q", name, args)
 				}
-				want := []string{"upload", filepath.Join(dir, "demo_pkg-1.0-py3-none-any.whl")}
+				verb := "upload"
+				if !checked {
+					verb = "check"
+				}
+				want := []string{verb, filepath.Join(dir, "demo_pkg-1.0-py3-none-any.whl")}
 				if tc.sdistName != "" {
 					want = append(want, filepath.Join(dir, "demo_pkg-1.0.tar.gz"))
 				}
 				if !reflect.DeepEqual(args, want) {
-					t.Fatalf("upload args = %q, want %q", args, want)
+					t.Fatalf("twine args = %q, want %q", args, want)
+				}
+				if !checked {
+					checked = true
+					check := pypiHelperCmd(t, tc.failCheck)
+					check.Env = append(check.Env, "HELPER_DIST=")
+					return check
+				}
+				if tc.failCheck {
+					t.Fatal("must not upload after a failed check")
 				}
 				upload = pypiHelperCmd(t, tc.failUpload)
 				upload.Env = append(upload.Env, "HELPER_DIST=")
@@ -288,7 +304,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 			err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"})
 			var exitErr *exec.ExitError
 			switch {
-			case tc.failBuild || tc.failUpload:
+			case tc.failBuild || tc.failCheck || tc.failUpload:
 				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 					t.Fatalf("expected child exit status 1, got %v", err)
 				}
@@ -299,7 +315,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 			case err != nil:
 				t.Fatal(err)
 			}
-			if !tc.failBuild && tc.wantErr == "" && (upload == nil || upload.Stdin != os.Stdin) {
+			if !tc.failBuild && !tc.failCheck && tc.wantErr == "" && (upload == nil || upload.Stdin != os.Stdin) {
 				t.Fatal("twine upload must run with inherited stdin")
 			}
 			if _, err := os.Stat(filepath.Dir(dir)); dir == "" || !os.IsNotExist(err) {
