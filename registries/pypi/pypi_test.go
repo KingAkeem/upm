@@ -250,18 +250,15 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 					if python == "" {
 						python = "python3"
 					}
-					if name != python || len(args) != 22 {
+					if name != python || len(args) != 5 {
 						t.Fatalf("unexpected build command: %s %q", name, args)
 					}
 					dir = args[3]
-					work := filepath.Join(filepath.Dir(dir), "build")
-					lib := filepath.Join(work, "lib")
-					want := []string{"setup.py", "sdist", "--dist-dir", dir,
-						"build", "--build-base", work,
-						"--build-lib", lib, "--build-purelib", lib, "--build-platlib", lib,
-						"--build-temp", filepath.Join(work, "temp"),
-						"--build-scripts", filepath.Join(work, "scripts"),
-						"bdist_wheel", "--bdist-dir", filepath.Join(work, "bdist"), "--dist-dir", dir}
+					project, err := os.Getwd()
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := []string{"-m", "build", "--outdir", dir, project}
 					if !reflect.DeepEqual(args, want) {
 						t.Fatalf("build args = %q, want %q", args, want)
 					}

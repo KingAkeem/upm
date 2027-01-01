@@ -25,6 +25,14 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python build frontend
+        run: python3 -m pip install build
+
       - name: Run tests
         run: go test ./...
 
