@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"upm/pkg/registry"
+
+	"github.com/KingAkeem/upm/pkg/registry"
 )
 
 type fakePackage struct {
@@ -92,6 +93,33 @@ func TestExecuteRequiresOneExplicitRegistry(t *testing.T) {
 	_, err := parseOptions([]string{"publish", "-n", "example-package", "-r", "npm,pypi", "--execute"}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "exactly one registry") {
 		t.Fatalf("expected explicit single-registry error, got %v", err)
+	}
+}
+
+func TestPublishCheck(t *testing.T) {
+	var got registry.PublishOptions
+	name := registerFakeRegistry(t, fakeRegistry{
+		publishFn: func(options registry.PublishOptions) error {
+			got = options
+			return nil
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"publish", "-n", "demo", "-r", name, "--check"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("expected success, got %d: %s", code, stderr.String())
+	}
+	if !got.Check || !strings.Contains(stdout.String(), "Mode: check") {
+		t.Fatalf("expected check mode, got %#v:\n%s", got, stdout.String())
+	}
+	for _, args := range [][]string{
+		{"publish", "-n", "demo", "-r", "npm", "--check", "--execute"},
+		{"publish", "-n", "demo", "-r", "npm", "--check", "--dry-run"},
+		{"publish", "-n", "demo", "-r", "npm,pypi", "--check"},
+		{"fetch", "-n", "demo", "--check"},
+	} {
+		if _, err := parseOptions(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("parseOptions(%q) succeeded, want error", args)
+		}
 	}
 }
 

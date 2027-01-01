@@ -9,10 +9,24 @@ UPM provides a small, common command-line interface for inspecting, fetching, an
 
 ## Install
 
+With Go 1.20 or newer:
+
+```bash
+go install github.com/KingAkeem/upm/cmd/upm@latest
+```
+
+Or run it without installing, which is convenient in CI. Replace `latest` with a tag or commit to pin a version:
+
+```bash
+go run github.com/KingAkeem/upm/cmd/upm@latest publish -n example-package -r pypi
+```
+
+To build from a clone:
+
 ```bash
 git clone git@github.com:KingAkeem/upm.git
 cd upm
-go build -o upm ./cmd/main
+go build -o upm ./cmd/upm
 ```
 
 ## Inspect package trust metadata
@@ -59,6 +73,12 @@ Publishing is a dry run by default. The preview identifies the registry, account
 ./upm publish -n example-package -r pypi --dry-run
 ```
 
+To build and validate a package without uploading it, use `--check`. Unlike a dry run, it runs commands: for PyPI the same build, name check and `twine check` as a real publish, and for npm `npm publish --dry-run`, which also runs the package's publish lifecycle scripts. It works on one registry at a time and needs no credentials for PyPI.
+
+```bash
+./upm publish -n example-package -r pypi --check
+```
+
 After reviewing the plan, add `--execute` to publish to exactly one registry:
 
 ```bash
@@ -66,11 +86,11 @@ After reviewing the plan, add `--execute` to publish to exactly one registry:
 ./upm publish -n example-package -r pypi --execute
 ```
 
-Run `--execute` from the package directory. npm requires the exact `name` from `package.json`, including the scope. For PyPI, UPM builds with `python -m build`, so projects using `pyproject.toml` (hatchling, setuptools, and other backends) or `setup.py` work. It builds into a fresh temporary directory and checks the `Name` in each wheel or source distribution (`.tar.gz` or `.zip`) before invoking Twine. It then runs `twine check` on those files and uploads only if the check passes. PyPI names are case-insensitive and runs of `-`, `_` and `.` are equivalent. If any name is missing or mismatched, nothing is uploaded. The wheel is built from the sdist, so leftovers in `build/` do not end up in it. Existing files in `build/` and `dist/` are neither uploaded nor removed. Interrupting the command (Ctrl-C) removes the temporary directory and exits with an error.
+Run `--check` and `--execute` from the package directory. npm requires the exact `name` from `package.json`, including the scope. For PyPI, UPM builds with `python -m build`, so projects using `pyproject.toml` (hatchling, setuptools, and other backends) or `setup.py` work. It builds into a fresh temporary directory and checks the `Name` in each wheel or source distribution (`.tar.gz` or `.zip`) before invoking Twine. It then runs `twine check` on those files and uploads only if the check passes. PyPI names are case-insensitive and runs of `-`, `_` and `.` are equivalent. If any name is missing or mismatched, nothing is uploaded. The wheel is built from the sdist, so leftovers in `build/` do not end up in it. Existing files in `build/` and `dist/` are neither uploaded nor removed. Interrupting the command (Ctrl-C) removes the temporary directory and exits with an error.
 
 PyPI publishing needs Twine on `PATH` and the `build` package (`python3 -m pip install build`). UPM runs `python3` unless `UPM_PYTHON` names another interpreter. The build installs the project's build requirements into an isolated environment, which needs access to a package index.
 
-npm and Twine inherit standard input so they can prompt for authentication. A dry run still needs no local package files.
+npm and Twine inherit standard input so they can prompt for authentication. A dry run needs no local package files.
 
 ### Credentials
 
@@ -87,7 +107,7 @@ The GitHub Actions pipeline runs the same checks on pushes and pull requests:
 ```bash
 go test ./...
 go vet ./...
-go build -o /tmp/upm ./cmd/main
+go build -o /tmp/upm ./cmd/upm
 /tmp/upm publish -n example-package -r npm
 ```
 

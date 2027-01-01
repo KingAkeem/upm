@@ -40,7 +40,7 @@ jobs:
         run: go vet ./...
 
       - name: Build CLI
-        run: go build -o /tmp/upm ./cmd/main
+        run: go build -o /tmp/upm ./cmd/upm
 
       - name: Smoke dry-run publish preview
         run: /tmp/upm publish -n example-package -r npm

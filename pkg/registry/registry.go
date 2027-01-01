@@ -15,6 +15,8 @@ type Registry interface {
 type PublishOptions struct {
 	Package string
 	Account string
+	// Check builds and validates the package without uploading it.
+	Check bool
 }
 
 type RegistryFactory func(settings map[string]interface{}) Registry

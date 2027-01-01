@@ -10,7 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-	"upm/pkg/registry"
+
+	"github.com/KingAkeem/upm/pkg/registry"
 )
 
 var Type string = "npm"
@@ -114,12 +115,20 @@ func (n *NpmRegistry) Publish(options registry.PublishOptions) error {
 	if cmdFunc == nil {
 		cmdFunc = exec.Command
 	}
-	publishCmd := cmdFunc("npm", "publish")
+	args := []string{"publish"}
+	if options.Check {
+		args = append(args, "--dry-run")
+	}
+	publishCmd := cmdFunc("npm", args...)
 	publishCmd.Stdin = os.Stdin
 	publishCmd.Stdout = os.Stdout
 	publishCmd.Stderr = os.Stderr
 	if err := publishCmd.Run(); err != nil {
 		return err
+	}
+	if options.Check {
+		fmt.Println("Success: NPM package passed checks. Nothing was uploaded.")
+		return nil
 	}
 	fmt.Printf("Success: NPM package successfully uploaded to %s.\n", Type)
 	return nil

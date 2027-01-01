@@ -13,7 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"upm/pkg/registry"
+
+	"github.com/KingAkeem/upm/pkg/registry"
 )
 
 var Type string = "pypi"
@@ -125,6 +126,11 @@ func (p *PypiRegistry) Publish(options registry.PublishOptions) error {
 	checkCmd.Stderr = os.Stderr
 	if err := runInterruptible(checkCmd, interrupts); err != nil {
 		return fmt.Errorf("twine check: %w", err)
+	}
+
+	if options.Check {
+		fmt.Println("Success: Python package passed checks. Nothing was uploaded.")
+		return nil
 	}
 
 	uploadCmd := cmdFunc("twine", append([]string{"upload"}, distributions...)...)
