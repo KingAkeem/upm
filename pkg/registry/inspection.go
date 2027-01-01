@@ -32,6 +32,10 @@ type PublishPlan struct {
 	Package          string
 	Account          string
 	CredentialSource string
+	// Release publishing only.
+	Tag        string
+	Assets     []string
+	Prerelease bool
 }
 
 func (inspection *Inspection) InferWarnings(now time.Time) {

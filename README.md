@@ -1,11 +1,12 @@
 # UPM
 
-UPM provides a small, common command-line interface for inspecting, fetching, and publishing packages across npm and PyPI.
+UPM provides a small, common command-line interface for inspecting, fetching, and publishing packages across npm and PyPI, and for publishing GitHub Releases.
 
 ## Supported registries
 
 - npm
 - PyPI
+- GitHub Releases (publish only)
 
 ## Install
 
@@ -91,6 +92,32 @@ Run `--check` and `--execute` from the package directory. npm requires the exact
 PyPI publishing needs Twine on `PATH` and the `build` package (`python3 -m pip install build`). UPM runs `python3` unless `UPM_PYTHON` names another interpreter. The build installs the project's build requirements into an isolated environment, which needs access to a package index.
 
 npm and Twine inherit standard input so they can prompt for authentication. A dry run needs no local package files.
+
+### GitHub Releases
+
+`-r github` releases files you have already built. It does not build them or create tags. `-n` is the repository as `owner/name`.
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0
+./upm publish -r github -n owner/name --tag v1.2.0 --asset 'dist/*' --check
+./upm publish -r github -n owner/name --tag v1.2.0 --asset 'dist/*' --execute
+```
+
+Run `--check` and `--execute` inside the repository. Both require that:
+
+- `origin` is the named github.com repository
+- tracked files have no uncommitted changes (untracked build output is fine)
+- the tag has been pushed and points at the current commit
+- no release, including a draft, already uses the tag
+- every `--asset` file or glob matches non-empty files with distinct names, using only letters, digits, `.`, `_`, `+` and `-`
+
+Repeat `--asset` for several files, and quote globs so that UPM expands them (`**` is not supported). UPM uploads a `SHA256SUMS` file with the assets. If you include your own `SHA256SUMS` or `SHA256SUMS.txt`, it is verified against the other assets instead.
+
+Publishing creates a draft, uploads the files, then makes the release public. If a step fails, look for a leftover draft and delete it before retrying. Use `--no-assets` for a release without files, `--notes-file` to replace the generated notes, and `--prerelease` to mark a prerelease. `github` is not included in `-r all`.
+
+If your repository already releases from GitHub Actions, pushing the tag may start that workflow, so use one or the other.
+
+It needs `git` and the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login` or `GH_TOKEN`.
 
 ### Credentials
 
