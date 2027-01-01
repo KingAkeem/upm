@@ -12,7 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"upm/pkg/registry"
+
+	"github.com/KingAkeem/upm/pkg/registry"
 )
 
 func TestInspectMapsVerifiedMetadata(t *testing.T) {
@@ -221,6 +222,7 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 		failBuild  bool
 		failCheck  bool
 		failUpload bool
+		checkOnly  bool
 		wantErr    string
 	}{
 		{name: "only fresh distributions", sdistName: "Demo.Pkg", wheelName: "demo_pkg"},
@@ -231,6 +233,8 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 		{name: "invalid wheel metadata", sdistName: "demo-pkg", wheelName: "-bad", wantErr: "valid Name"},
 		{name: "build failure", failBuild: true, sdistName: "demo-pkg"},
 		{name: "check failure", wheelName: "demo_pkg", failCheck: true},
+		{name: "check only", checkOnly: true, wheelName: "demo_pkg"},
+		{name: "check only failure", checkOnly: true, wheelName: "demo_pkg", failCheck: true},
 		{name: "upload failure", wheelName: "demo_pkg", failUpload: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,15 +297,15 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 					check.Env = append(check.Env, "HELPER_DIST=")
 					return check
 				}
-				if tc.failCheck {
-					t.Fatal("must not upload after a failed check")
+				if tc.failCheck || tc.checkOnly {
+					t.Fatal("must not upload after a failed check or in check mode")
 				}
 				upload = pypiHelperCmd(t, tc.failUpload)
 				upload.Env = append(upload.Env, "HELPER_DIST=")
 				return upload
 			}}
 
-			err := reg.Publish(registry.PublishOptions{Package: "demo-pkg"})
+			err := reg.Publish(registry.PublishOptions{Package: "demo-pkg", Check: tc.checkOnly})
 			var exitErr *exec.ExitError
 			switch {
 			case tc.failBuild || tc.failCheck || tc.failUpload:
@@ -315,7 +319,10 @@ func TestPublishBuildsAndUploads(t *testing.T) {
 			case err != nil:
 				t.Fatal(err)
 			}
-			if !tc.failBuild && !tc.failCheck && tc.wantErr == "" && (upload == nil || upload.Stdin != os.Stdin) {
+			if tc.checkOnly && (!checked || upload != nil) {
+				t.Fatal("check mode must run twine check and nothing after it")
+			}
+			if !tc.checkOnly && !tc.failBuild && !tc.failCheck && tc.wantErr == "" && (upload == nil || upload.Stdin != os.Stdin) {
 				t.Fatal("twine upload must run with inherited stdin")
 			}
 			if _, err := os.Stat(filepath.Dir(dir)); dir == "" || !os.IsNotExist(err) {

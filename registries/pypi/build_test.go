@@ -6,7 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"upm/pkg/registry"
+
+	"github.com/KingAkeem/upm/pkg/registry"
 )
 
 // Runs the real build, with Twine replaced, against a project whose build/

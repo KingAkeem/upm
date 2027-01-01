@@ -12,7 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"upm/pkg/registry"
+
+	"github.com/KingAkeem/upm/pkg/registry"
 )
 
 // A child in the middle of a build or a Twine prompt. It announces that it is

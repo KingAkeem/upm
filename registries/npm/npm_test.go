@@ -10,7 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"upm/pkg/registry"
+
+	"github.com/KingAkeem/upm/pkg/registry"
 )
 
 func TestInspectMapsVerifiedMetadata(t *testing.T) {
@@ -301,6 +302,20 @@ func TestPublishSuccessAndFailure(t *testing.T) {
 		}
 		if strings.Join(captured, " ") != "npm publish" {
 			t.Fatalf("command = %v, want [npm publish]", captured)
+		}
+	})
+
+	t.Run("check only", func(t *testing.T) {
+		var captured []string
+		reg := &NpmRegistry{command: func(name string, arg ...string) *exec.Cmd {
+			captured = append([]string{name}, arg...)
+			return npmHelperCmd(t, "0")
+		}}
+		if err := reg.Publish(registry.PublishOptions{Package: "@org/demo", Check: true}); err != nil {
+			t.Fatalf("Publish returned unexpected error: %v", err)
+		}
+		if strings.Join(captured, " ") != "npm publish --dry-run" {
+			t.Fatalf("command = %v, want [npm publish --dry-run]", captured)
 		}
 	})
 

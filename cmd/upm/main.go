@@ -8,9 +8,10 @@ import (
 	"os"
 	"strings"
 	"time"
-	"upm/pkg/registry"
-	"upm/registries/npm"
-	"upm/registries/pypi"
+
+	"github.com/KingAkeem/upm/pkg/registry"
+	"github.com/KingAkeem/upm/registries/npm"
+	"github.com/KingAkeem/upm/registries/pypi"
 )
 
 const (
@@ -28,6 +29,7 @@ type commandOptions struct {
 	account     string
 	dryRun      bool
 	execute     bool
+	check       bool
 	verbose     bool
 }
 
@@ -58,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		debugf("%s: registry ready", registryType)
-		if options.action == publishAction && !options.execute {
+		if options.action == publishAction && !options.execute && !options.check {
 			debugf("%s: dry run for %q, no commands executed", registryType, options.packageName)
 		} else {
 			debugf("%s: %s %q", registryType, options.action, options.packageName)
@@ -82,15 +84,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 			printInspection(stdout, inspection)
 		case publishAction:
 			plan := publishPlan(registryType, options.packageName, options.account)
-			printPublishPlan(stdout, plan, !options.execute)
-			if !options.execute {
+			mode := "dry-run (no commands executed)"
+			switch {
+			case options.execute:
+				mode = "execute"
+			case options.check:
+				mode = "check (build and validate, no upload)"
+			}
+			printPublishPlan(stdout, plan, mode)
+			if !options.execute && !options.check {
 				continue
 			}
 			if publishErr := value.Publish(registry.PublishOptions{
 				Package: options.packageName,
 				Account: plan.Account,
+				Check:   options.check,
 			}); publishErr != nil {
-				fmt.Fprintf(stderr, "Error: unable to publish %s to %s: %v\n", options.packageName, registryType, publishErr)
+				fmt.Fprintf(stderr, "Error: unable to %s %s for %s: %v\n", publishVerb(options.check), options.packageName, registryType, publishErr)
 				exitCode = 1
 				continue
 			}
@@ -123,6 +133,7 @@ func parseOptions(args []string, stderr io.Writer) (commandOptions, error) {
 	flags.StringVar(&options.account, "account", "", "non-secret account label for publish preview")
 	flags.BoolVar(&options.dryRun, "dry-run", false, "preview publishing without running registry commands")
 	flags.BoolVar(&options.execute, "execute", false, "perform publishing after previewing the target")
+	flags.BoolVar(&options.check, "check", false, "build and validate without publishing")
 	if err := flags.Parse(args[1:]); err != nil {
 		return commandOptions{}, err
 	}
@@ -136,6 +147,12 @@ func parseOptions(args []string, stderr io.Writer) (commandOptions, error) {
 	if options.dryRun && options.execute {
 		return commandOptions{}, errors.New("--dry-run and --execute cannot be combined")
 	}
+	if options.check && (options.dryRun || options.execute) {
+		return commandOptions{}, errors.New("--check cannot be combined with --dry-run or --execute")
+	}
+	if options.check && options.action != publishAction {
+		return commandOptions{}, errors.New("--check is only supported by publish")
+	}
 	if options.action == publishAction && strings.TrimSpace(registriesArg) == "" {
 		return commandOptions{}, errors.New("publish requires an explicit registry with -r or --registries")
 	}
@@ -143,8 +160,8 @@ func parseOptions(args []string, stderr io.Writer) (commandOptions, error) {
 	if err != nil {
 		return commandOptions{}, err
 	}
-	if options.action == publishAction && options.execute && len(registries) != 1 {
-		return commandOptions{}, errors.New("--execute publishes to exactly one registry at a time")
+	if options.action == publishAction && (options.execute || options.check) && len(registries) != 1 {
+		return commandOptions{}, errors.New("--execute and --check work on exactly one registry at a time")
 	}
 	options.registries = registries
 	return options, nil
@@ -211,6 +228,13 @@ func printInspection(out io.Writer, value registry.Inspection) {
 	fmt.Fprintln(out)
 }
 
+func publishVerb(check bool) string {
+	if check {
+		return "check"
+	}
+	return "publish"
+}
+
 func publishPlan(registryType, packageName, account string) registry.PublishPlan {
 	credentialSource := ""
 	account = strings.TrimSpace(account)
@@ -237,11 +261,7 @@ func publishPlan(registryType, packageName, account string) registry.PublishPlan
 	}
 }
 
-func printPublishPlan(out io.Writer, plan registry.PublishPlan, dryRun bool) {
-	mode := "execute"
-	if dryRun {
-		mode = "dry-run (no commands executed)"
-	}
+func printPublishPlan(out io.Writer, plan registry.PublishPlan, mode string) {
 	fmt.Fprintln(out, "Publish plan:")
 	fmt.Fprintf(out, "  Mode: %s\n", mode)
 	fmt.Fprintf(out, "  Registry: %s\n", plan.Registry)
