@@ -44,6 +44,12 @@ Always review the verified fields and linked upstream sources before making a de
 
 Omit `-r` to query both supported registries.
 
+## Verbose output
+
+Use `-v` or `--verbose` after the action to see registry setup and progress on
+stderr, for example `./upm fetch -v -n vue`. This also works with `inspect` and
+`publish`. It does not change stdout or enable publishing.
+
 ## Publish safely
 
 Publishing is a dry run by default. The preview identifies the registry, account label, package, and credential source without executing a build or upload command.

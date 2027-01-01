@@ -123,6 +123,62 @@ func TestParseOptionsAndRegistries(t *testing.T) {
 	}
 }
 
+func TestVerboseProgressStaysOnStderr(t *testing.T) {
+	name := registerFakeRegistry(t, fakeRegistry{
+		fetchFn: func(pkg string) (registry.Package, error) {
+			return fakePackage{name: pkg}, nil
+		},
+		inspectFn: func(pkg string, _ time.Time) (registry.Inspection, error) {
+			return registry.Inspection{Name: pkg}, nil
+		},
+	})
+
+	for _, action := range []string{"fetch", "inspect"} {
+		args := []string{action, "-n", "demo", "-r", name}
+		var output, quiet bytes.Buffer
+		if code := run(args, &output, &quiet); code != 0 || quiet.Len() != 0 {
+			t.Fatalf("%s: default exit %d, stderr %q", action, code, quiet.String())
+		}
+		for _, flag := range []string{"-v", "--verbose"} {
+			var stdout, stderr bytes.Buffer
+			if code := run(append(args, flag), &stdout, &stderr); code != 0 || stdout.String() != output.String() {
+				t.Fatalf("%s %s changed the result: exit %d, output %q", action, flag, code, stdout.String())
+			}
+			for _, want := range []string{"debug: creating " + name, name + ": " + action + " \"demo\"", action + " succeeded"} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("%s %s: missing %q in %q", action, flag, want, stderr.String())
+				}
+			}
+		}
+	}
+}
+
+func TestVerbosePublishDistinguishesPreviewAndFailure(t *testing.T) {
+	calls := 0
+	name := registerFakeRegistry(t, fakeRegistry{
+		publishFn: func(options registry.PublishOptions) error {
+			calls++
+			return errors.New("upload failed")
+		},
+	})
+	args := []string{"publish", "--verbose", "-n", "demo", "-r", name, "--account", "account-label"}
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr); code != 0 || calls != 0 || !strings.Contains(stderr.String(), "dry run") {
+		t.Fatalf("preview: exit %d, calls %d, stderr %q", code, calls, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "account-label") || strings.Contains(stderr.String(), "succeeded") {
+		t.Fatalf("unexpected preview log: %s", stderr.String())
+	}
+
+	stderr.Reset()
+	if code := run(append(args, "--execute"), &stdout, &stderr); code != 1 || calls != 1 || !strings.Contains(stderr.String(), "upload failed") {
+		t.Fatalf("publish: exit %d, calls %d, stderr %q", code, calls, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "succeeded") || strings.Contains(stderr.String(), "account-label") {
+		t.Fatalf("unexpected failure log: %s", stderr.String())
+	}
+}
+
 func TestRunFetch(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		regName := registerFakeRegistry(t, fakeRegistry{
